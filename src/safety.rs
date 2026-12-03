@@ -38,17 +38,42 @@ impl WriteDir {
 /// Names Windows refuses to use for files, with or without an extension.
 fn is_reserved(base: &str) -> bool {
     let upper = base.to_ascii_uppercase();
-    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
         return true;
     }
     for prefix in ["COM", "LPT"] {
         if let Some(digit) = upper.strip_prefix(prefix) {
-            if matches!(digit, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") {
+            // Windows also reserves the superscript digits (COM¹, LPT² ...).
+            if matches!(
+                digit,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            ) {
                 return true;
             }
         }
     }
     false
+}
+
+/// Invisible "format" characters (Unicode category Cf) such as the
+/// right-to-left override, which can make a file name look like another one.
+/// The standard library has no character-category lookup, so the ranges are
+/// listed by hand.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
 }
 
 /// Turns a user-supplied name into something safe to use as a file name
@@ -58,7 +83,7 @@ fn is_reserved(base: &str) -> bool {
 pub fn sanitize_file_stem(name: &str) -> Result<String> {
     let cleaned: String = name
         .chars()
-        .filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c))
+        .filter(|c| !c.is_control() && !is_format_char(*c) && !"<>:\"/\\|?*".contains(*c))
         .collect();
     let stem = cleaned
         .trim_start_matches(' ')
@@ -95,6 +120,18 @@ fn is_link(meta: &fs::Metadata) -> bool {
         }
     }
     false
+}
+
+/// Path equality; Windows paths ignore letter case, so compare that way there.
+fn same_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
 }
 
 /// Checks that `file_name` is a plain, already-clean file name for this
@@ -138,7 +175,7 @@ pub fn resolve_target(cfg: &Config, dir: WriteDir, file_name: &str) -> Result<Pa
     let relative = folder
         .strip_prefix(&cfg.install_root)
         .map_err(|_| Error::UnsafePath(format!("{} is outside the install", folder.display())))?;
-    if canonical_folder != canonical_root.join(relative) {
+    if !same_path(&canonical_folder, &canonical_root.join(relative)) {
         return Err(Error::UnsafePath(format!(
             "{} does not resolve to the expected folder",
             folder.display()
@@ -147,15 +184,23 @@ pub fn resolve_target(cfg: &Config, dir: WriteDir, file_name: &str) -> Result<Pa
 
     // 4. Never touch something that is already there (a dangling link counts).
     let target = folder.join(file_name);
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err(Error::AlreadyExists(target.display().to_string()));
+    match fs::symlink_metadata(&target) {
+        Ok(_) => Err(Error::AlreadyExists(target.display().to_string())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(target),
+        // Anything else (e.g. access denied) means we cannot tell, so stop.
+        Err(e) => Err(Error::io(&target, e)),
     }
-    Ok(target)
 }
 
 /// Creates a brand-new file with `bytes` and records it in the write log.
 /// Fails (leaving everything untouched) if writing is disabled, the path is
 /// unsafe, or the file already exists.
+///
+/// Once the file exists:
+/// - If writing the contents fails, the partial file is left in place (never
+///   deleted) and the error says so.
+/// - If only the log line fails, the write still counts: the path is
+///   returned and a warning goes to the tracing log.
 pub fn write_new_file(
     cfg: &Config,
     dir: WriteDir,
@@ -167,7 +212,8 @@ pub fn write_new_file(
     }
     let target = resolve_target(cfg, dir, file_name)?;
 
-    // Open the log first: if it cannot be written, no file is created.
+    // Open the log first: if it cannot be written, no file is created. The
+    // price is that an empty `writes.log` may remain if the create then fails.
     fs::create_dir_all(&cfg.log_dir).map_err(|e| Error::io(&cfg.log_dir, e))?;
     let log_path = cfg.log_dir.join("writes.log");
     let mut log = OpenOptions::new()
@@ -189,15 +235,24 @@ pub fn write_new_file(
                 Error::io(&target, e)
             }
         })?;
-    file.write_all(bytes).map_err(|e| Error::io(&target, e))?;
-    file.flush().map_err(|e| Error::io(&target, e))?;
+    if let Err(e) = file.write_all(bytes).and_then(|_| file.flush()) {
+        let message = format!("writing stopped part-way and a partial file was left there ({e})");
+        return Err(Error::io(&target, std::io::Error::new(e.kind(), message)));
+    }
 
     let line = format!(
         "{}\t{}\n",
         chrono::Local::now().to_rfc3339(),
         target.display()
     );
-    log.write_all(line.as_bytes())
-        .map_err(|e| Error::io(&log_path, e))?;
+    // The file is already created, so a log failure must not report the
+    // whole write as failed: warn on stderr and carry on.
+    if let Err(e) = log.write_all(line.as_bytes()) {
+        tracing::warn!(
+            path = %target.display(),
+            error = %e,
+            "file was created but the write log entry could not be saved"
+        );
+    }
     Ok(target)
 }

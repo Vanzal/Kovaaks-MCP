@@ -242,3 +242,43 @@ fn rejects_junctioned_scenarios_dir() {
     assert!(is_unsafe(&err), "{err}");
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
+
+#[test]
+fn strips_invisible_format_characters() {
+    // Right-to-left override, zero-width space, BOM, soft hyphen.
+    assert_eq!(
+        sanitize_file_stem("a\u{202E}b\u{200B}c\u{FEFF}d\u{00AD}e\u{2066}f").unwrap(),
+        "abcdef"
+    );
+    // Only invisible characters left means empty, which is rejected.
+    assert!(is_unsafe(
+        &sanitize_file_stem("\u{202E}\u{200B}").unwrap_err()
+    ));
+    // Hiding a reserved name behind invisible characters does not work.
+    assert!(is_unsafe(&sanitize_file_stem("C\u{200B}ON").unwrap_err()));
+}
+
+#[test]
+fn rejects_more_reserved_names() {
+    for name in [
+        "CONIN$",
+        "conout$",
+        "COM\u{B9}",
+        "COM\u{B2}.txt",
+        "LPT\u{B3}",
+        "lpt\u{B9}",
+    ] {
+        let err = sanitize_file_stem(name).unwrap_err();
+        assert!(is_unsafe(&err), "{err} {name}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn folder_case_difference_is_accepted_on_windows() {
+    let (_tmp, mut cfg) = fake_install(true);
+    // Same folder, different letter case in the configured root.
+    let upper = cfg.install_root.to_string_lossy().to_uppercase();
+    cfg.install_root = PathBuf::from(upper);
+    assert!(resolve_target(&cfg, WriteDir::Scenarios, "a.sce").is_ok());
+}
