@@ -130,9 +130,6 @@ fn split_key(content: &[u8]) -> Option<(&[u8], usize)> {
     } else {
         0
     };
-    if key_start > eq {
-        return None;
-    }
     Some((&content[key_start..eq], eq + 1))
 }
 
@@ -159,6 +156,9 @@ impl Section {
     /// Replaces the value of the first `key=` line. Returns false (and
     /// changes nothing) if the key is not there. Only that line's content
     /// changes; its line ending is kept.
+    ///
+    /// `key` and `value` must not contain `\r` or `\n`: the value is written
+    /// as-is, so a line break would create extra lines. Callers check first.
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         let skip = self.body_start();
         for line in self.lines.iter_mut().skip(skip) {
@@ -173,22 +173,38 @@ impl Section {
         false
     }
 
-    /// Appends a `key=value` line at the end of the section, using `ending`
-    /// as its line ending.
+    /// Adds a `key=value` line after the section's last non-blank line (so it
+    /// stays above the blank separator line real files keep before the next
+    /// header), using `ending` as its line ending.
+    ///
+    /// `key` and `value` must not contain `\r` or `\n`: they are written
+    /// as-is, so a line break would create extra lines. Callers check first.
     pub fn insert(&mut self, key: &str, value: &str, ending: &[u8]) {
+        // Walk back over trailing blank lines, but never past the header.
+        let mut at = self.lines.len();
+        while at > self.body_start() && self.lines[at - 1].content.trim_ascii().is_empty() {
+            at -= 1;
+        }
+
         let mut new_ending = ending.to_vec();
-        if let Some(last) = self.lines.last_mut() {
-            if last.ending.is_empty() {
-                // The old last line had no newline; it needs one now, and the
-                // new line takes over the "no newline at end of file" state.
-                last.ending = ending.to_vec();
-                new_ending = Vec::new();
+        if at == self.lines.len() {
+            if let Some(last) = self.lines.last_mut() {
+                if last.ending.is_empty() {
+                    // The old last line had no newline; it needs one now, and
+                    // the new line takes over the "no newline at end of file"
+                    // state.
+                    last.ending = ending.to_vec();
+                    new_ending = Vec::new();
+                }
             }
         }
-        self.lines.push(Line {
-            content: format!("{key}={value}").into_bytes(),
-            ending: new_ending,
-        });
+        self.lines.insert(
+            at,
+            Line {
+                content: format!("{key}={value}").into_bytes(),
+                ending: new_ending,
+            },
+        );
     }
 
     /// Every key in the section, in file order (duplicates included).
@@ -369,6 +385,20 @@ mod tests {
         let mut doc = parse(b"A=1");
         doc.top_mut().insert("B", "2", b"\n");
         assert_eq!(serialize(&doc), b"A=1\nB=2");
+    }
+
+    #[test]
+    fn insert_goes_above_trailing_blank_line() {
+        let mut doc = parse(b"[A]\r\nName=x\r\nLast=1\r\n\r\n[B]\r\nName=y\r\n");
+        doc.sections[1].insert("New", "1", b"\r\n");
+        assert_eq!(
+            serialize(&doc),
+            b"[A]\r\nName=x\r\nLast=1\r\nNew=1\r\n\r\n[B]\r\nName=y\r\n"
+        );
+        // A header-only section gets the line right after the header.
+        let mut doc = parse(b"[A]\n\n[B]\n");
+        doc.sections[1].insert("K", "v", b"\n");
+        assert_eq!(serialize(&doc), b"[A]\nK=v\n\n[B]\n");
     }
 
     #[test]
