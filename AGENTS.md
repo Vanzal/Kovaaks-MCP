@@ -27,7 +27,7 @@ Pre-MVP. The repo was empty when this file was written. Tick milestones off here
 - [x] **M3 Config + library**: install discovery, scanning, indexes, `get_status`, library tools
 - [x] **M4 Analytics**: history, PBs, progress, sessions, settings history, weaknesses
 - [x] **M5 Generation + safety**: dry-run diffs, validation, guarded writes, write log
-- [ ] **M6 Suggestions + prompts**: `suggest_training_playlist`, MCP prompts
+- [x] **M6 Suggestions + prompts**: `suggest_training_playlist`, MCP prompts
 - [ ] **M7 Release**: TOOLS.md, FORMAT.md, README polish, CHANGELOG, release workflow, tag `v0.1.0` with `kovaaks-mcp.exe` attached
 
 Work milestones in order. Don't start the next one while CI is red.

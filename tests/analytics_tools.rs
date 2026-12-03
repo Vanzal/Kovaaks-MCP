@@ -5,7 +5,9 @@ mod common;
 
 use chrono::NaiveDateTime;
 use common::FakeInstall;
-use kovaaks_mcp::analytics::{played_scenarios, weaknesses, Run, SortBy};
+use kovaaks_mcp::analytics::{
+    played_scenarios, suggest_training_playlist, weaknesses, Category, Run, SortBy,
+};
 use kovaaks_mcp::library::Library;
 use kovaaks_mcp::server::KovaaksServer;
 use rmcp::model::CallToolResult;
@@ -143,4 +145,100 @@ fn bad_date_is_a_readable_error() {
     ));
     assert_eq!(result.is_error, Some(true));
     assert!(json_of(&result).as_str().unwrap().contains("YYYY-MM-DD"));
+}
+
+fn names(s: &kovaaks_mcp::analytics::Suggestion) -> Vec<&str> {
+    s.scenarios.iter().map(|x| x.name.as_str()).collect()
+}
+
+#[test]
+fn suggestion_respects_minutes() {
+    let fake = FakeInstall::new();
+    let lib = Library::scan(&fake.cfg).unwrap();
+    // Each Reflex Flick has a 60 s limit: 3 x 60 + 45 = 225 s = 3.75 min.
+    let mut runs = series("Reflex Flick - Easy", &[10.0]);
+    runs.extend(series("Reflex Flick - Fair", &[10.0]));
+    runs.extend(series("Reflex Flick - Hard", &[10.0]));
+
+    let eight = suggest_training_playlist(&runs, &lib, None, 8);
+    assert_eq!(eight.scenarios.len(), 2);
+    assert_eq!(eight.total_minutes, 7.5);
+
+    let three = suggest_training_playlist(&runs, &lib, None, 3);
+    assert!(three.scenarios.is_empty());
+    assert_eq!(three.total_minutes, 0.0);
+}
+
+#[test]
+fn suggestion_focus_filters_category() {
+    let fake = FakeInstall::new();
+    let lib = Library::scan(&fake.cfg).unwrap();
+    let mut runs = series("Reflex Flick - Easy", &[10.0]);
+    runs.extend(series("Pressure Aiming - 10 Targets", &[10.0]));
+
+    let clicking = suggest_training_playlist(&runs, &lib, Some(Category::Clicking), 60);
+    assert_eq!(names(&clicking), ["Reflex Flick - Easy"]);
+    let other = suggest_training_playlist(&runs, &lib, Some(Category::Other), 60);
+    assert_eq!(names(&other), ["Pressure Aiming - 10 Targets"]);
+    let tracking = suggest_training_playlist(&runs, &lib, Some(Category::Tracking), 60);
+    assert!(tracking.scenarios.is_empty());
+}
+
+#[test]
+fn suggestion_orders_declining_first() {
+    let fake = FakeInstall::new();
+    let lib = Library::scan(&fake.cfg).unwrap();
+    // Declining: falling scores.
+    let mut runs = series(
+        "Reflex Flick - Easy",
+        &[100.0, 90.0, 80.0, 70.0, 60.0, 50.0],
+    );
+    // Stagnating: PB long ago, then flat for 11 runs.
+    let mut flat = vec![100.0];
+    flat.extend([50.0; 11]);
+    runs.extend(series("Reflex Flick - Hard", &flat));
+    // Improving, last played on day 5.
+    runs.extend(series(
+        "Reflex Flick - Fair",
+        &[10.0, 20.0, 30.0, 40.0, 50.0],
+    ));
+    // Played once, on day 20: the most recently played of the rest.
+    runs.push(run("Pressure Aiming - 10 Targets", 20, 5.0));
+    // Not in the library: must never be suggested.
+    runs.extend(series("Not In The Library", &[1.0; 6]));
+
+    let s = suggest_training_playlist(&runs, &lib, None, 120);
+    assert_eq!(
+        names(&s),
+        [
+            "Reflex Flick - Easy",
+            "Reflex Flick - Hard",
+            "Reflex Flick - Fair",
+            "Pressure Aiming - 10 Targets"
+        ]
+    );
+    assert!(s.scenarios[0].reason.starts_with("Declining"));
+    assert!(s.scenarios[1].reason.starts_with("Stagnating"));
+}
+
+#[test]
+fn suggestion_tool_rejects_bad_input_in_words() {
+    let fake = FakeInstall::new();
+    let server = KovaaksServer::with_config(fake.cfg.clone());
+    let args = |focus: Option<&str>, minutes: Option<u32>| {
+        rmcp::handler::server::wrapper::Parameters(kovaaks_mcp::server::SuggestArgs {
+            focus: focus.map(String::from),
+            minutes,
+        })
+    };
+    let bad_focus = server.suggest_training_playlist(args(Some("aiming"), None));
+    assert_eq!(bad_focus.is_error, Some(true));
+    assert!(json_of(&bad_focus).as_str().unwrap().contains("Clicking"));
+
+    let zero = server.suggest_training_playlist(args(None, Some(0)));
+    assert_eq!(zero.is_error, Some(true));
+
+    let fine = server.suggest_training_playlist(args(Some("CLICKING"), Some(30)));
+    assert_eq!(fine.is_error, Some(false));
+    assert!(json_of(&fine)["scenarios"].is_array());
 }
