@@ -22,7 +22,7 @@ Everything runs locally. No network access, no accounts, no telemetry.
 
 Pre-MVP. The repo was empty when this file was written. Tick milestones off here as you finish them (in the same PR):
 
-- [ ] **M1 Scaffold**: `Cargo.toml`, `rust-toolchain.toml`, minimal `rmcp` server with one `ping` tool that works in Claude Desktop, CI green, README stub
+- [x] **M1 Scaffold**: `Cargo.toml`, `rust-toolchain.toml`, minimal `rmcp` server with one `ping` tool that works in Claude Desktop, CI green, README stub
 - [ ] **M2 Formats**: `ini_like.rs` with lossless round-trip, `playlist.rs`, `stats_csv.rs`, fixtures + tests
 - [ ] **M3 Config + library**: install discovery, scanning, indexes, `get_status`, library tools
 - [ ] **M4 Analytics**: history, PBs, progress, sessions, settings history, weaknesses
@@ -45,6 +45,8 @@ cargo build --release                         # target/release/kovaaks-mcp(.exe)
 ```
 
 Manual test with a real client: point Claude Desktop at the debug binary (see README) with `KOVAAKS_MCP_WRITE=0`.
+
+Test fixtures must stay byte-exact (real `.sce` files use CRLF), so `.gitattributes` marks `tests/fixtures/**`, `*.sce`, `*.bot`, `*.chr` and `*.csv` as `-text`. Do not remove those lines or re-save fixtures through an editor that changes line endings.
 
 ## Before you open a PR (checklist)
 
