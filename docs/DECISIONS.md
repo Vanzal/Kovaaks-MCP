@@ -23,3 +23,4 @@ line here before adding any crate.
 
 - **`.gitattributes` keeps fixtures byte-exact**: real `.sce` files use CRLF and the round-trip test compares bytes, so fixtures are marked `-text` and must not be converted on Windows or Ubuntu CI.
 - **CI uses `actions/checkout@v7`**: this repository uses SHA-256 git object IDs, and checkout only supports those from v6.0.3 onward (actions/checkout#2439). Older versions fail with "couldn't find remote ref".
+- **Minimum Rust 1.88** (`rust-version` in `Cargo.toml`): the playlist decoder uses `slice::as_chunks`, stable since 1.88, so older toolchains get a clear "requires rustc 1.88" message instead of a confusing compile error.

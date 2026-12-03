@@ -23,7 +23,7 @@ Everything runs locally. No network access, no accounts, no telemetry.
 Pre-MVP. The repo was empty when this file was written. Tick milestones off here as you finish them (in the same PR):
 
 - [x] **M1 Scaffold**: `Cargo.toml`, `rust-toolchain.toml`, minimal `rmcp` server with one `ping` tool that works in Claude Desktop, CI green, README stub
-- [ ] **M2 Formats**: `ini_like.rs` with lossless round-trip, `playlist.rs`, `stats_csv.rs`, fixtures + tests
+- [x] **M2 Formats**: `ini_like.rs` with lossless round-trip, `playlist.rs`, `stats_csv.rs`, fixtures + tests
 - [ ] **M3 Config + library**: install discovery, scanning, indexes, `get_status`, library tools
 - [ ] **M4 Analytics**: history, PBs, progress, sessions, settings history, weaknesses
 - [ ] **M5 Generation + safety**: dry-run diffs, validation, guarded writes, write log

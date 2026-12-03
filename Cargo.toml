@@ -2,6 +2,7 @@
 name = "kovaaks-mcp"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
 description = "Local MCP server that lets an AI assistant read KovaaK's stats and generate scenarios and playlists"
 license = "MIT"
 repository = "https://github.com/Vanzal/Kovaaks-MCP"

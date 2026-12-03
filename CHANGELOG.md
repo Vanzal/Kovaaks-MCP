@@ -11,3 +11,6 @@ All notable changes to this project are documented here. The format follows
 - Shared error type with readable messages.
 - GitHub Actions CI (Windows and Ubuntu) and a release workflow for `kovaaks-mcp.exe`.
 - Issue templates, pull request template and project docs.
+- Lossless `.sce`/profile parser that preserves every byte, including `[Map Data]`.
+- Parsers for KovaaK's playlist JSON (UTF-8 and UTF-16) and multi-block stats CSV files, tolerant of bad or truncated files.
+- Install discovery: `KOVAAKS_PATH`, Steam library lookup (app 824270), default path; `KOVAAKS_WORKSHOP_PATH`, `KOVAAKS_MCP_WRITE` and `KOVAAKS_MCP_LOG_DIR` settings.
