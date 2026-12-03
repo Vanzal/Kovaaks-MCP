@@ -1,0 +1,17 @@
+---
+source: tests/library_tools.rs
+expression: value
+---
+{
+  "duplicate_scenario_names": 0,
+  "game_version": "3.9.13.2026-11-02-12-13-02-d55a490aabf9",
+  "install_path": "[redacted path]",
+  "local_scenarios": 4,
+  "notes": [],
+  "playlists": 2,
+  "skipped_files": 1,
+  "stats_files": 4,
+  "workshop_path": "[redacted path]",
+  "workshop_scenarios": 1,
+  "writes_enabled": false
+}
