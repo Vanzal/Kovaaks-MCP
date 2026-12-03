@@ -14,3 +14,5 @@ All notable changes to this project are documented here. The format follows
 - Lossless `.sce`/profile parser that preserves every byte, including `[Map Data]`.
 - Parsers for KovaaK's playlist JSON (UTF-8 and UTF-16) and multi-block stats CSV files, tolerant of bad or truncated files.
 - Install discovery: `KOVAAKS_PATH`, Steam library lookup (app 824270), default path; `KOVAAKS_WORKSHOP_PATH`, `KOVAAKS_MCP_WRITE` and `KOVAAKS_MCP_LOG_DIR` settings.
+- Read-only library tools: `get_status`, `list_local_scenarios`, `get_scenario`, `list_playlists`, `get_playlist` and `list_profiles`, covering local and Steam Workshop scenarios.
+- Guarded write layer: new scenario and playlist files can only be created (never overwritten) inside the real Scenarios/Playlists folders, only when writing is enabled, and every write is logged.
