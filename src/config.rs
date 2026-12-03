@@ -531,6 +531,87 @@ mod tests {
         assert_eq!(ProfileKind::Bot.extensions(), &["bot"]);
     }
 
+    /// Builds a two-library vdf: library 0 (no game) and library 1 (has 824270).
+    fn two_library_vdf(lib0: &Path, lib1: &Path) -> String {
+        let esc = |p: &Path| p.display().to_string().replace('\\', "\\\\");
+        format!(
+            "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"730\"\t\t\"1\"\n\t\t}}\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"824270\"\t\t\"2\"\n\t\t\t\"440\"\t\t\"3\"\n\t\t}}\n\t}}\n}}\n",
+            esc(lib0),
+            esc(lib1)
+        )
+    }
+
+    #[test]
+    fn decoy_library_is_skipped_and_parsed_separately() {
+        let steam = tempfile::tempdir().unwrap();
+        let lib0 = tempfile::tempdir().unwrap();
+        let lib1 = tempfile::tempdir().unwrap();
+        let vdf = two_library_vdf(lib0.path(), lib1.path());
+
+        let libs = parse_library_folders(&vdf);
+        assert_eq!(libs.len(), 2);
+        assert_eq!(
+            libs[0],
+            (lib0.path().to_path_buf(), vec!["730".to_string()])
+        );
+        assert_eq!(
+            libs[1],
+            (
+                lib1.path().to_path_buf(),
+                vec!["824270".to_string(), "440".to_string()]
+            )
+        );
+
+        // Both libraries have a game folder, but only library 1 lists the app.
+        let game = |lib: &Path| lib.join("steamapps").join("common").join("FPSAimTrainer");
+        fs::create_dir_all(game(lib0.path())).unwrap();
+        fs::create_dir_all(game(lib1.path())).unwrap();
+        fs::create_dir_all(steam.path().join("steamapps")).unwrap();
+        fs::write(steam.path().join("steamapps/libraryfolders.vdf"), vdf).unwrap();
+
+        let cfg = Config::resolve_inner(
+            &env_from(&[]),
+            Some(steam.path().to_path_buf()),
+            &no_default(),
+        )
+        .unwrap();
+        assert_eq!(cfg.install_root, game(lib1.path()));
+    }
+
+    #[test]
+    fn listed_library_without_game_folder_is_reported() {
+        let steam = tempfile::tempdir().unwrap();
+        let lib0 = tempfile::tempdir().unwrap();
+        let lib1 = tempfile::tempdir().unwrap(); // lists 824270 but has no game folder
+        fs::create_dir_all(steam.path().join("steamapps")).unwrap();
+        fs::write(
+            steam.path().join("steamapps/libraryfolders.vdf"),
+            two_library_vdf(lib0.path(), lib1.path()),
+        )
+        .unwrap();
+
+        let err = Config::resolve_inner(
+            &env_from(&[]),
+            Some(steam.path().to_path_buf()),
+            &no_default(),
+        )
+        .unwrap_err();
+        let missing = lib1
+            .path()
+            .join("steamapps")
+            .join("common")
+            .join("FPSAimTrainer")
+            .display()
+            .to_string();
+        match err {
+            Error::InstallNotFound { tried } => {
+                assert!(tried.contains(&missing), "{tried:?}");
+                assert_eq!(tried.len(), 3, "{tried:?}"); // vdf, candidate, default
+            }
+            other => panic!("wrong error: {other}"),
+        }
+    }
+
     #[test]
     fn parse_library_folders_real_fixture() {
         let text = fs::read_to_string(
