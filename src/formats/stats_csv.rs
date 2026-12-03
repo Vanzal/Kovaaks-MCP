@@ -183,6 +183,18 @@ fn weapon_row(r: &csv::StringRecord) -> Option<WeaponRow> {
     })
 }
 
+/// Summary keys whose presence shows a file really is a stats file.
+const KNOWN_SUMMARY_KEYS: [&str; 8] = [
+    "Kills",
+    "Deaths",
+    "Score",
+    "Scenario",
+    "Hit Count",
+    "Miss Count",
+    "Avg TTK",
+    "Game Version",
+];
+
 /// Parses one stats file. The error text has no trailing period.
 pub fn parse(file_name: &str, bytes: &[u8]) -> std::result::Result<StatsFile, String> {
     let (file_scenario, played_at) = parse_file_name(file_name).ok_or_else(|| {
@@ -232,7 +244,11 @@ pub fn parse(file_name: &str, bytes: &[u8]) -> std::result::Result<StatsFile, St
             for r in &records {
                 let key = r.get(0).unwrap_or("").trim();
                 if let Some(key) = key.strip_suffix(':') {
-                    recognised = true;
+                    // Only keys the game really writes count as proof that
+                    // this is a stats file (a stray `Note:,x` does not).
+                    if KNOWN_SUMMARY_KEYS.contains(&key) {
+                        recognised = true;
+                    }
                     let value: Vec<&str> = r.iter().skip(1).collect();
                     summary.insert(key.to_string(), value.join(","));
                 }
@@ -282,7 +298,17 @@ pub fn load_dir(dir: &Path) -> (Vec<StatsFile>, Vec<SkippedFile>) {
             return (files, skipped);
         }
     };
-    for entry in entries.filter_map(|e| e.ok()) {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                skipped.push(SkippedFile {
+                    file: dir.display().to_string(),
+                    reason: format!("could not read a folder entry: {e}"),
+                });
+                continue;
+            }
+        };
         let path = entry.path();
         let is_csv = path
             .extension()
@@ -469,5 +495,34 @@ mod tests {
         let (files, skipped) = load_dir(&dir.path().join("nope"));
         assert!(files.is_empty());
         assert_eq!(skipped.len(), 1);
+    }
+
+    const EDGE_NAME: &str = "File Name - Challenge - 2026.01.01-00.00.00 Stats.csv";
+    const KILL_HEADER: &str = "Kill #,Timestamp,Bot,Weapon,TTK,Shots,Hits,Accuracy,Damage Done,Damage Possible,Efficiency,Cheated,OverShots";
+
+    #[test]
+    fn bom_crlf_and_quoted_comma_are_handled() {
+        let text = format!(
+            "\u{feff}{KILL_HEADER}\r\n1,00:00:01.000,\"Bot, Big\",LG,0.5s,1,1,1.0,100.0,100.0,1.0,0,0\r\n\r\nKills:,1\r\nScenario:,Real Name\r\n"
+        );
+        let s = parse(EDGE_NAME, text.as_bytes()).unwrap();
+        assert_eq!(s.kills.len(), 1);
+        assert_eq!(s.kills[0].bot, "Bot, Big");
+        assert_eq!(s.kills[0].ttk, Some(0.5));
+        assert_eq!(s.kills_count(), Some(1));
+    }
+
+    #[test]
+    fn summary_scenario_wins_over_file_name() {
+        let s = parse(EDGE_NAME, b"Kills:,1\nScenario:,Real Name\n").unwrap();
+        assert_eq!(s.scenario, "Real Name");
+        let s = parse(EDGE_NAME, b"Kills:,1\n").unwrap();
+        assert_eq!(s.scenario, "File Name");
+    }
+
+    #[test]
+    fn unknown_key_lines_alone_are_not_a_stats_file() {
+        let err = parse(EDGE_NAME, b"Note:,x\n").unwrap_err();
+        assert!(err.contains("no kill table"), "{err}");
     }
 }

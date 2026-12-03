@@ -141,4 +141,32 @@ mod tests {
         assert!(parse(b"{ not json").unwrap_err().contains("invalid"));
         assert!(parse(&[0xFF, 0xFE, 0x7B]).is_err());
     }
+
+    const SMALL: &str =
+        r#"{"playlistName":"Bom","scenarioList":[{"scenario_name":"ä","play_Count":2}]}"#;
+
+    #[test]
+    fn utf8_bom_is_accepted() {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(SMALL.as_bytes());
+        let p = parse(&bytes).unwrap();
+        assert_eq!(p.playlist_name, "Bom");
+        assert_eq!(p.scenario_list[0].play_count, 2);
+    }
+
+    #[test]
+    fn utf16_big_endian_is_accepted() {
+        let mut bytes = vec![0xFE, 0xFF];
+        for unit in SMALL.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_be_bytes());
+        }
+        let p = parse(&bytes).unwrap();
+        assert_eq!(p.scenario_list[0].scenario_name, "ä");
+    }
+
+    #[test]
+    fn odd_length_utf16_is_a_readable_error() {
+        let err = parse(&[0xFF, 0xFE, b'{', 0x00, b'}']).unwrap_err();
+        assert!(err.contains("cut off"), "{err}");
+    }
 }
