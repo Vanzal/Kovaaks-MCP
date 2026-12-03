@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.rs text eol=lf
+tests/fixtures/** -text
+*.sce -text
+*.bot -text
+*.chr -text
+*.csv -text
