@@ -491,6 +491,11 @@ impl Window {
 pub struct Progress {
     pub scenario: String,
     pub window: &'static str,
+    /// Start of the window (`None` for "all").
+    pub window_start: Option<NaiveDateTime>,
+    /// End of the window: the newest run of any scenario, which stands in for
+    /// "now" (`None` for "all").
+    pub window_end: Option<NaiveDateTime>,
     pub runs: usize,
     /// How many runs the two averages use (up to 5, at most half the runs).
     pub compared_runs: usize,
@@ -503,16 +508,23 @@ pub struct Progress {
     pub stdev: Option<f64>,
 }
 
-/// How one scenario's scores moved inside a window that ends at that
-/// scenario's newest run (not at today's date).
+/// How one scenario's scores moved inside a window. Windows count back from
+/// the newest run across all scenarios (not from today's date, and not from
+/// this scenario's own newest run). No runs inside the window gives `runs: 0`
+/// and empty statistics, not an error.
 pub fn progress(runs: &[Run], scenario: &str, window: Window) -> Result<Progress> {
     let groups = group_runs(runs);
     let group = resolve_group(&groups, scenario)?;
     let mut scored = group.scored();
-    if let (Some(days), Some((newest, _))) = (window.days(), scored.last()) {
-        let cutoff = newest.played_at - Duration::days(days);
-        scored.retain(|(r, _)| r.played_at >= cutoff);
+    let window_end = runs.iter().map(|r| r.played_at).max();
+    let window_start = match (window.days(), window_end) {
+        (Some(days), Some(end)) => Some(end - Duration::days(days)),
+        _ => None,
+    };
+    if let Some(start) = window_start {
+        scored.retain(|(r, _)| r.played_at >= start);
     }
+    let window_end = window_start.and(window_end);
     let scores: Vec<f64> = scored.iter().map(|(_, s)| *s).collect();
     let n = (scores.len() / 2).min(5);
     let (first_avg, recent_avg) = if n == 0 {
@@ -523,6 +535,8 @@ pub fn progress(runs: &[Run], scenario: &str, window: Window) -> Result<Progress
     Ok(Progress {
         scenario: group.name.clone(),
         window: window.label(),
+        window_start,
+        window_end,
         runs: scores.len(),
         compared_runs: n,
         first_avg: first_avg.map(round3),
@@ -959,8 +973,28 @@ mod tests {
         // "Now" is years later, but the window is measured from 2025-06-30.
         let week = progress(&runs, "A", Window::D7).unwrap();
         assert_eq!(week.runs, 1);
+        assert_eq!(week.window_end, Some(at("2025-06-30 10:00")));
+        assert_eq!(week.window_start, Some(at("2025-06-23 10:00")));
         let month = progress(&runs, "A", Window::D30).unwrap();
         assert_eq!(month.runs, 3);
+        let all = progress(&runs, "A", Window::All).unwrap();
+        assert_eq!((all.window_start, all.window_end), (None, None));
+    }
+
+    #[test]
+    fn progress_window_counts_from_newest_run_of_any_scenario() {
+        let runs = vec![
+            run("Old", "2026-01-01 10:00", 1.0),
+            run("Old", "2026-01-02 10:00", 2.0),
+            run("Busy", "2026-03-01 10:00", 5.0),
+        ];
+        // "Old" was last played two months before the newest run overall.
+        let week = progress(&runs, "Old", Window::D7).unwrap();
+        assert_eq!(week.runs, 0);
+        assert_eq!(week.best, None);
+        assert_eq!(week.slope_per_run, None);
+        assert_eq!(week.window_end, Some(at("2026-03-01 10:00")));
+        assert_eq!(progress(&runs, "Old", Window::All).unwrap().runs, 2);
     }
 
     #[test]

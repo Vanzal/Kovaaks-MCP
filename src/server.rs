@@ -129,7 +129,7 @@ pub struct PersonalBestsArgs {
 pub struct ProgressArgs {
     /// Scenario name (exact, or a unique part of it).
     pub scenario: String,
-    /// "7d" (default), "30d" or "all", counted back from the scenario's newest run.
+    /// "7d" (default), "30d" or "all", counted back from your newest run in any scenario.
     pub window: Option<Window>,
 }
 
@@ -304,7 +304,7 @@ impl KovaaksServer {
     }
 
     #[tool(
-        description = "How one scenario is going: first vs recent average, best, trend slope per run, consistency (standard deviation) and run count. window: 7d (default), 30d or all, counted back from the scenario's newest run."
+        description = "How one scenario is going: first vs recent average, best, trend slope per run, consistency (standard deviation) and run count. window: 7d (default), 30d or all, counted back from your newest run in any scenario."
     )]
     pub fn get_progress(&self, Parameters(args): Parameters<ProgressArgs>) -> CallToolResult {
         to_tool_result(self.load_runs().and_then(|runs| {
