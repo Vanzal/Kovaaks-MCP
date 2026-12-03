@@ -101,6 +101,20 @@ pub struct CreateVariantArgs {
     pub dry_run: Option<bool>,
 }
 
+/// Omitted options fall back to the safe choices: preview only, no new keys.
+impl From<CreateVariantArgs> for VariantRequest {
+    fn from(args: CreateVariantArgs) -> Self {
+        VariantRequest {
+            template: args.template,
+            new_name: args.new_name,
+            overrides: args.overrides,
+            profile_overrides: args.profile_overrides,
+            allow_new_keys: args.allow_new_keys.unwrap_or(false),
+            dry_run: args.dry_run.unwrap_or(true),
+        }
+    }
+}
+
 /// Arguments for `create_playlist`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreatePlaylistArgs {
@@ -227,14 +241,7 @@ impl KovaaksServer {
         &self,
         Parameters(args): Parameters<CreateVariantArgs>,
     ) -> CallToolResult {
-        let request = VariantRequest {
-            template: args.template,
-            new_name: args.new_name,
-            overrides: args.overrides,
-            profile_overrides: args.profile_overrides,
-            allow_new_keys: args.allow_new_keys.unwrap_or(false),
-            dry_run: args.dry_run.unwrap_or(true),
-        };
+        let request = VariantRequest::from(args);
         to_tool_result(
             self.load()
                 .and_then(|(cfg, lib)| generate::create_scenario_variant(&cfg, &lib, &request)),

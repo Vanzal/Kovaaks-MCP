@@ -21,8 +21,8 @@ use crate::safety::{self, WriteDir};
 const RESTART_NOTE: &str =
     "KovaaK's may need a restart or a refresh of the Offline Scenarios tab to show new files.";
 
-/// Settings holding one `;`-separated entry per bot.
-const PER_BOT_KEYS: [&str; 3] = ["AddedBots", "BotMaxLives", "BotTeams"];
+/// Per-bot lists that hold numbers (AddedBots holds file names).
+const PER_BOT_NUMBER_KEYS: [&str; 2] = ["BotMaxLives", "BotTeams"];
 
 /// What `create_scenario_variant` is asked to do.
 #[derive(Debug, Clone)]
@@ -114,8 +114,23 @@ fn apply_overrides(
         }
         match section.get(key) {
             Some(old) => {
-                // Per-bot lists such as "0;0" are text, not a single number.
-                if !PER_BOT_KEYS.contains(&key.as_str()) {
+                if PER_BOT_NUMBER_KEYS.contains(&key.as_str()) {
+                    // A list like "0;0": every entry must be a number if the
+                    // old entries were.
+                    for (old_entry, new_entry) in old.split(';').zip(value.split(';')) {
+                        check_value_type(key, old_entry, new_entry)?;
+                    }
+                    let all_numbers = old.split(';').all(|e| e.trim().parse::<f64>().is_ok());
+                    if all_numbers {
+                        if let Some(bad) =
+                            value.split(';').find(|e| e.trim().parse::<f64>().is_err())
+                        {
+                            return validation(format!(
+                                "every entry of {key} must be a number, but \"{bad}\" is not"
+                            ));
+                        }
+                    }
+                } else if key != "AddedBots" {
                     check_value_type(key, &old, value)?;
                 }
                 section.set(key, value);
@@ -172,7 +187,9 @@ fn file_stem_for(name: &str) -> Result<String> {
     let stem = safety::sanitize_file_stem(name)?;
     if stem != name {
         return Err(Error::UnsafePath(format!(
-            "\"{name}\" contains characters that cannot be used in a file name"
+            "\"{name}\" cannot be used as a file name; remove these characters: \
+             < > : \" / \\ | ? * and control characters, and avoid \"..\", names \
+             ending in a dot or space, and reserved Windows names such as CON or NUL"
         )));
     }
     Ok(stem)
@@ -330,7 +347,7 @@ pub fn create_playlist(
     let mut warnings = base_warnings(cfg, dry_run);
     let mut entries = Vec::new();
     let mut has_offline = false;
-    for wanted in scenarios {
+    for wanted in scenarios.iter().map(|s| s.trim()) {
         match lib.find_scenario(wanted) {
             Some(info) => {
                 has_offline |= info.source == Source::Local;
@@ -344,7 +361,7 @@ pub fn create_playlist(
                     "\"{wanted}\" is not in the local library; it may be an online-only scenario."
                 ));
                 entries.push(PlaylistEntry {
-                    scenario_name: wanted.clone(),
+                    scenario_name: wanted.to_string(),
                     play_count: 1,
                 });
             }

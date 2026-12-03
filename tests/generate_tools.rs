@@ -438,8 +438,128 @@ fn playlist_json_schema_snapshot() {
     )
     .unwrap();
     let text = fs::read_to_string(&result.target_path).unwrap();
+    // The raw text keeps the real file's tab indent and key order.
+    assert!(text.starts_with("{\n\t\"playlistName\""), "{text}");
+    let keys = [
+        "playlistName",
+        "playlistId",
+        "authorSteamId",
+        "authorName",
+        "scenarioList",
+        "description",
+        "hasOfflineScenarios",
+        "hasEdited",
+        "shareCode",
+        "version",
+        "updated",
+        "isPrivate",
+    ];
+    let positions: Vec<usize> = keys
+        .iter()
+        .map(|k| {
+            text.find(&format!("\"{k}\""))
+                .unwrap_or_else(|| panic!("{k} missing"))
+        })
+        .collect();
+    assert!(positions.windows(2).all(|w| w[0] < w[1]), "{positions:?}");
+
     let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert!(value["updated"].as_i64().unwrap() > 1_700_000_000);
     value["updated"] = serde_json::Value::String("[redacted timestamp]".into());
     insta::assert_json_snapshot!(value);
+}
+
+#[test]
+fn only_added_bots_changed_leaves_other_lists_mismatched() {
+    let fake = FakeInstall::new();
+    let lib = Library::scan(&fake.cfg).unwrap();
+    let message = validation_message(create_scenario_variant(
+        &fake.cfg,
+        &lib,
+        &request("Two Bots Only", &[("AddedBots", "a.bot;b.bot")]),
+    ));
+    assert!(
+        message.contains("BotMaxLives") || message.contains("BotTeams"),
+        "{message}"
+    );
+}
+
+#[test]
+fn per_bot_list_entries_must_be_numbers() {
+    let fake = FakeInstall::new();
+    let lib = Library::scan(&fake.cfg).unwrap();
+    let message = validation_message(create_scenario_variant(
+        &fake.cfg,
+        &lib,
+        &request("Bad Lives", &[("BotMaxLives", "lots")]),
+    ));
+    assert!(message.contains("BotMaxLives"), "{message}");
+}
+
+#[test]
+fn playlist_scenario_names_are_trimmed() {
+    let fake = FakeInstall::new();
+    let lib = Library::scan(&fake.cfg).unwrap();
+    let result = create_playlist(
+        &fake.cfg,
+        &lib,
+        "Trim",
+        &["  Reflex Flick - Easy ".into(), " Online ".into()],
+        "",
+        true,
+    )
+    .unwrap();
+    assert!(result
+        .diff
+        .contains("\"scenario_name\": \"Reflex Flick - Easy\""));
+    assert!(result.diff.contains("\"scenario_name\": \"Online\""));
+    assert!(result.warnings.iter().any(|w| w.starts_with("\"Online\"")));
+}
+
+fn tool_text(result: &rmcp::model::CallToolResult) -> String {
+    serde_json::to_value(&result.content[0]).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn server_defaults_to_dry_run_and_no_new_keys() {
+    use kovaaks_mcp::server::{CreatePlaylistArgs, CreateVariantArgs, KovaaksServer};
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let fake = FakeInstall::new().with_writes();
+    let before = snapshot(fake.dir.path());
+    let server = KovaaksServer::with_config(fake.cfg.clone());
+
+    let result = server.create_scenario_variant(Parameters(CreateVariantArgs {
+        template: "Reflex Flick - Easy".into(),
+        new_name: "Defaults".into(),
+        overrides: BTreeMap::new(),
+        profile_overrides: None,
+        allow_new_keys: None,
+        dry_run: None,
+    }));
+    assert_eq!(result.is_error, Some(false));
+    assert!(tool_text(&result).contains("\"written\": false"));
+
+    // Unknown keys are refused when allow_new_keys is omitted.
+    let result = server.create_scenario_variant(Parameters(CreateVariantArgs {
+        template: "Reflex Flick - Easy".into(),
+        new_name: "Defaults".into(),
+        overrides: BTreeMap::from([("NoSuchKey".to_string(), "1".to_string())]),
+        profile_overrides: None,
+        allow_new_keys: None,
+        dry_run: None,
+    }));
+    assert_eq!(result.is_error, Some(true));
+
+    let result = server.create_playlist(Parameters(CreatePlaylistArgs {
+        name: "Defaults List".into(),
+        scenarios: vec!["Reflex Flick - Easy".into()],
+        description: None,
+        dry_run: None,
+    }));
+    assert!(tool_text(&result).contains("\"written\": false"));
+    assert_eq!(before, snapshot(fake.dir.path()));
 }
