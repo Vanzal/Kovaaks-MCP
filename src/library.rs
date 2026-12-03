@@ -92,6 +92,16 @@ pub struct Library {
 }
 
 impl Library {
+    /// A library with nothing in it (used when the scenarios folder cannot be read).
+    pub fn empty() -> Library {
+        Library {
+            scenarios: Vec::new(),
+            duplicates: Vec::new(),
+            playlists: Vec::new(),
+            skipped: Vec::new(),
+        }
+    }
+
     /// Reads the local scenarios, the workshop scenarios and the playlists.
     /// Fails only if the local scenarios folder itself is missing (a sign
     /// the install path is wrong); single bad files go into `skipped`.
@@ -277,7 +287,7 @@ pub enum Match {
 
 /// Lower-cases a name so comparisons ignore case. Every name comparison
 /// in this file goes through here.
-fn fold(s: &str) -> String {
+pub fn fold(s: &str) -> String {
     s.to_lowercase()
 }
 
