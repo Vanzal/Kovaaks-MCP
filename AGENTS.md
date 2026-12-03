@@ -25,7 +25,7 @@ Pre-MVP. The repo was empty when this file was written. Tick milestones off here
 - [x] **M1 Scaffold**: `Cargo.toml`, `rust-toolchain.toml`, minimal `rmcp` server with one `ping` tool that works in Claude Desktop, CI green, README stub
 - [x] **M2 Formats**: `ini_like.rs` with lossless round-trip, `playlist.rs`, `stats_csv.rs`, fixtures + tests
 - [x] **M3 Config + library**: install discovery, scanning, indexes, `get_status`, library tools
-- [ ] **M4 Analytics**: history, PBs, progress, sessions, settings history, weaknesses
+- [x] **M4 Analytics**: history, PBs, progress, sessions, settings history, weaknesses
 - [ ] **M5 Generation + safety**: dry-run diffs, validation, guarded writes, write log
 - [ ] **M6 Suggestions + prompts**: `suggest_training_playlist`, MCP prompts
 - [ ] **M7 Release**: TOOLS.md, FORMAT.md, README polish, CHANGELOG, release workflow, tag `v0.1.0` with `kovaaks-mcp.exe` attached

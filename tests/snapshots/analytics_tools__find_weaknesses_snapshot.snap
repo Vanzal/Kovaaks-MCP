@@ -1,0 +1,60 @@
+---
+source: tests/analytics_tools.rs
+expression: report
+---
+{
+  "min_runs": 5,
+  "categories": [
+    {
+      "category": "clicking",
+      "scenarios": [
+        {
+          "scenario": "Reflex Flick - Easy",
+          "runs": 6,
+          "pb": 100.0,
+          "recent_avg": 70.0,
+          "ratio": 0.7,
+          "slope_last_10": -10.0,
+          "runs_since_pb": 5,
+          "status": "declining",
+          "matched_keyword": "flick",
+          "game_tag": null
+        }
+      ]
+    },
+    {
+      "category": "tracking",
+      "scenarios": [
+        {
+          "scenario": "1wall 6targets small",
+          "runs": 5,
+          "pb": 50.0,
+          "recent_avg": 30.0,
+          "ratio": 0.6,
+          "slope_last_10": 10.0,
+          "runs_since_pb": 0,
+          "status": "improving",
+          "matched_keyword": "control",
+          "game_tag": "Mouse Control"
+        }
+      ]
+    },
+    {
+      "category": "other",
+      "scenarios": [
+        {
+          "scenario": "Not In The Library",
+          "runs": 5,
+          "pb": 5.0,
+          "recent_avg": 5.0,
+          "ratio": 1.0,
+          "slope_last_10": 0.0,
+          "runs_since_pb": 4,
+          "status": "improving",
+          "matched_keyword": null,
+          "game_tag": null
+        }
+      ]
+    }
+  ]
+}
