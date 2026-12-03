@@ -1,4 +1,6 @@
 //! Thin entry point: set up logging, build the server, serve it over stdio.
+// stdout carries MCP messages; a stray print would break the protocol.
+#![deny(clippy::print_stdout)]
 
 use anyhow::Result;
 use kovaaks_mcp::server::KovaaksServer;
