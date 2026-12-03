@@ -61,6 +61,22 @@ fn initialize_and_list_tools() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     assert!(names.contains(&"ping"), "tools were: {names:?}");
+    assert!(names.contains(&"suggest_training_playlist"), "{names:?}");
+
+    assert!(init["result"]["capabilities"]["prompts"].is_object());
+    send(json!({ "jsonrpc": "2.0", "id": 3, "method": "prompts/list" }));
+    let prompts = next_response(&rx, 3);
+    let prompt_names: Vec<&str> = prompts["result"]["prompts"]
+        .as_array()
+        .expect("prompts is an array")
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert!(prompt_names.contains(&"weekly_review"), "{prompt_names:?}");
+    assert!(
+        prompt_names.contains(&"make_easier_variant"),
+        "{prompt_names:?}"
+    );
 
     // Closing stdin is how a client says goodbye; the server must exit.
     drop(send);

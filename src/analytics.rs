@@ -862,6 +862,127 @@ pub fn weaknesses(runs: &[Run], lib: &Library, min_runs: usize) -> Weaknesses {
     }
 }
 
+// -------------------------------------------------------------- suggestions
+
+/// Seconds assumed for a scenario whose file has no time limit.
+const DEFAULT_TIMELIMIT_SECONDS: f64 = 60.0;
+
+impl Category {
+    /// Reads a category name such as "Clicking" (any capitalisation).
+    pub fn parse(text: &str) -> Result<Category> {
+        match fold(text.trim()).as_str() {
+            "clicking" => Ok(Category::Clicking),
+            "tracking" => Ok(Category::Tracking),
+            "switching" => Ok(Category::Switching),
+            "other" => Ok(Category::Other),
+            _ => Err(Error::Validation(format!(
+                "\"{text}\" is not a category; please use one of Clicking, Tracking, Switching or Other"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SuggestedScenario {
+    pub name: String,
+    pub category: Category,
+    /// Why this scenario was picked, in a sentence.
+    pub reason: String,
+    /// Rough time to play it: three runs of the time limit plus 45 seconds.
+    pub est_minutes: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Suggestion {
+    pub scenarios: Vec<SuggestedScenario>,
+    pub total_minutes: f64,
+}
+
+/// Picks scenarios for a short practice session that fits into `minutes`.
+///
+/// Order: declining scenarios, then stagnating ones, then the ones you have
+/// not played for the longest time. Only scenarios that exist in the
+/// library are used, because only those can be put in a playlist. Picking
+/// stops at the first scenario that would not fit any more.
+pub fn suggest_training_playlist(
+    runs: &[Run],
+    lib: &Library,
+    focus: Option<Category>,
+    minutes: u32,
+) -> Suggestion {
+    // (name, reason) in priority order, before filtering by time.
+    let mut ordered: Vec<(String, String)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    let report = weaknesses(runs, lib, 5);
+    for wanted in [Status::Declining, Status::Stagnating] {
+        let mut matching: Vec<&Weakness> = report
+            .categories
+            .iter()
+            .flat_map(|group| group.scenarios.iter())
+            .filter(|w| w.status == wanted)
+            .collect();
+        matching.sort_by(|a, b| {
+            a.ratio
+                .unwrap_or(f64::MAX)
+                .total_cmp(&b.ratio.unwrap_or(f64::MAX))
+        });
+        for w in matching {
+            let reason = match (wanted, w.ratio) {
+                (Status::Declining, Some(r)) => format!(
+                    "Declining: your recent average is {:.0}% of your personal best.",
+                    r * 100.0
+                ),
+                (Status::Declining, None) => "Declining over your last runs.".to_string(),
+                _ => format!(
+                    "Stagnating: no new personal best in the last {} runs.",
+                    w.runs_since_pb
+                ),
+            };
+            seen.push(fold(&w.scenario));
+            ordered.push((w.scenario.clone(), reason));
+        }
+    }
+
+    // Everything else, the longest-unplayed first.
+    let mut by_age = played_scenarios(runs, lib, SortBy::LastPlayed, usize::MAX);
+    by_age.reverse();
+    for p in by_age {
+        if !seen.contains(&fold(&p.name)) {
+            let reason = format!("Last played on {}.", p.last_played.date());
+            ordered.push((p.name, reason));
+        }
+    }
+
+    let limit_seconds = f64::from(minutes) * 60.0;
+    let mut used_seconds = 0.0;
+    let mut scenarios = Vec::new();
+    for (name, reason) in ordered {
+        let Some(info) = lib.find_scenario(&name) else {
+            continue;
+        };
+        let (category, _, _) = categorize_in_library(&name, lib);
+        if focus.is_some_and(|f| f != category) {
+            continue;
+        }
+        let seconds = info.timelimit.unwrap_or(DEFAULT_TIMELIMIT_SECONDS) * 3.0 + 45.0;
+        if used_seconds + seconds > limit_seconds {
+            break;
+        }
+        used_seconds += seconds;
+        scenarios.push(SuggestedScenario {
+            name: info.name.clone(),
+            category,
+            reason,
+            est_minutes: round3(seconds / 60.0),
+        });
+    }
+    Suggestion {
+        scenarios,
+        total_minutes: round3(used_seconds / 60.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
