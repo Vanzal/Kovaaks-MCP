@@ -18,3 +18,4 @@ All notable changes to this project are documented here. The format follows
 - Guarded write layer: new scenario and playlist files can only be created (never overwritten) inside the real Scenarios/Playlists folders, only when writing is enabled, and every write is logged.
 - Read-only stats tools: `list_played_scenarios`, `get_scenario_history`, `get_personal_bests`, `get_progress`, `summarize_sessions`, `find_weaknesses` and `get_settings_history`.
 - Generation tools `create_scenario_variant` and `create_playlist`: preview a change as a diff (the default), then create it as a brand-new file once writing is switched on with `KOVAAKS_MCP_WRITE=1`.
+- `suggest_training_playlist` tool and the `weekly_review` and `make_easier_variant` prompts, so the assistant can plan a practice session from what you are weak at.
