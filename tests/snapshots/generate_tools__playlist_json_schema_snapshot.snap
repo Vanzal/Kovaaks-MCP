@@ -1,0 +1,27 @@
+---
+source: tests/generate_tools.rs
+expression: value
+---
+{
+  "authorName": "kovaaks-mcp",
+  "authorSteamId": "",
+  "description": "snapshot",
+  "hasEdited": false,
+  "hasOfflineScenarios": true,
+  "isPrivate": true,
+  "playlistId": 0,
+  "playlistName": "Snapshot List",
+  "scenarioList": [
+    {
+      "play_Count": 1,
+      "scenario_name": "Reflex Flick - Easy"
+    },
+    {
+      "play_Count": 1,
+      "scenario_name": "Reflex Flick - Hard"
+    }
+  ],
+  "shareCode": "",
+  "updated": "[redacted timestamp]",
+  "version": 1
+}

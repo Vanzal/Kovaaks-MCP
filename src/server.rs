@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::analytics::{self, Run, SortBy, Window};
 use crate::config::{Config, ProfileKind};
 use crate::error::{Error, Result as LibResult};
+use crate::generate::{self, VariantRequest};
 use crate::library::{self, Library};
 
 /// The server object handed to rmcp. With no config the install is looked up
@@ -147,6 +148,52 @@ pub struct SessionsArgs {
 pub struct WeaknessesArgs {
     /// Only scenarios with at least this many scored runs (default 5).
     pub min_runs: Option<usize>,
+}
+
+/// Arguments for `create_scenario_variant`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateVariantArgs {
+    /// Scenario to copy (exact, or a unique part of its name).
+    pub template: String,
+    /// Name of the new scenario; also its file name.
+    pub new_name: String,
+    /// Top-level changes, e.g. {"Timelimit": "30.0"}.
+    #[serde(default)]
+    pub overrides: std::collections::BTreeMap<String, String>,
+    /// Changes inside sections, e.g. {"Character Profile:target": {"MainBBRadius": "20"}}.
+    pub profile_overrides:
+        Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    /// Allow keys the template does not have (default false).
+    pub allow_new_keys: Option<bool>,
+    /// Only show the diff and target path, write nothing (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Omitted options fall back to the safe choices: preview only, no new keys.
+impl From<CreateVariantArgs> for VariantRequest {
+    fn from(args: CreateVariantArgs) -> Self {
+        VariantRequest {
+            template: args.template,
+            new_name: args.new_name,
+            overrides: args.overrides,
+            profile_overrides: args.profile_overrides,
+            allow_new_keys: args.allow_new_keys.unwrap_or(false),
+            dry_run: args.dry_run.unwrap_or(true),
+        }
+    }
+}
+
+/// Arguments for `create_playlist`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreatePlaylistArgs {
+    /// Name of the new playlist; also its file name.
+    pub name: String,
+    /// Scenario names, in play order.
+    pub scenarios: Vec<String>,
+    /// Optional description (default empty).
+    pub description: Option<String>,
+    /// Only preview, write nothing (default true).
+    pub dry_run: Option<bool>,
 }
 
 /// Turns any serializable value into a successful tool result containing
@@ -353,6 +400,39 @@ impl KovaaksServer {
             self.load_runs()
                 .map(|runs| analytics::settings_history(&runs)),
         )
+    }
+
+    #[tool(
+        description = "Copies a scenario under a new name with changed settings (writes a new .sce file; never changes existing files). dry_run defaults to true and only shows a diff and the target path. Real writes need KOVAAKS_MCP_WRITE=1."
+    )]
+    pub fn create_scenario_variant(
+        &self,
+        Parameters(args): Parameters<CreateVariantArgs>,
+    ) -> CallToolResult {
+        let request = VariantRequest::from(args);
+        to_tool_result(
+            self.load()
+                .and_then(|(cfg, lib)| generate::create_scenario_variant(&cfg, &lib, &request)),
+        )
+    }
+
+    #[tool(
+        description = "Creates a playlist from scenario names (writes a new playlist .json file; never changes existing files). dry_run defaults to true and only previews. Real writes need KOVAAKS_MCP_WRITE=1."
+    )]
+    pub fn create_playlist(
+        &self,
+        Parameters(args): Parameters<CreatePlaylistArgs>,
+    ) -> CallToolResult {
+        to_tool_result(self.load().and_then(|(cfg, lib)| {
+            generate::create_playlist(
+                &cfg,
+                &lib,
+                &args.name,
+                &args.scenarios,
+                args.description.as_deref().unwrap_or(""),
+                args.dry_run.unwrap_or(true),
+            )
+        }))
     }
 }
 
