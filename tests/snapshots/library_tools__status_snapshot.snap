@@ -9,6 +9,12 @@ expression: value
   "local_scenarios": 4,
   "notes": [],
   "playlists": 2,
+  "skipped": [
+    {
+      "file": "Foo - Free Play - 2026.01.01-00.00.00 Stats.csv",
+      "reason": "the file name is not like \"<Scenario> - Challenge - YYYY.MM.DD-HH.MM.SS Stats.csv\""
+    }
+  ],
   "skipped_files": 1,
   "stats_files": 4,
   "workshop_path": "[redacted path]",

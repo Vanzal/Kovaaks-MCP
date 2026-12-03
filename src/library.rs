@@ -55,6 +55,30 @@ pub struct PlaylistInfo {
     pub description: String,
 }
 
+/// The short form of a playlist shown by `list_playlists`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlaylistSummary {
+    pub name: String,
+    pub file_name: String,
+    pub scenario_count: usize,
+    pub present_count: usize,
+    pub missing_count: usize,
+    pub description: String,
+}
+
+impl PlaylistInfo {
+    pub fn summary(&self) -> PlaylistSummary {
+        PlaylistSummary {
+            name: self.name.clone(),
+            file_name: self.file_name.clone(),
+            scenario_count: self.scenarios.len(),
+            present_count: self.present.len(),
+            missing_count: self.missing.len(),
+            description: self.description.clone(),
+        }
+    }
+}
+
 /// Everything found on disk by one scan.
 #[derive(Debug, Clone, Serialize)]
 pub struct Library {
@@ -107,12 +131,9 @@ impl Library {
         let mut scenarios = Vec::new();
         let mut duplicates: Vec<String> = Vec::new();
         for info in found {
-            if seen.insert(info.name.to_lowercase()) {
+            if seen.insert(fold(&info.name)) {
                 scenarios.push(info);
-            } else if !duplicates
-                .iter()
-                .any(|d| d.eq_ignore_ascii_case(&info.name))
-            {
+            } else if !duplicates.iter().any(|d| fold(d) == fold(&info.name)) {
                 duplicates.push(info.name);
             }
         }
@@ -176,10 +197,36 @@ impl Library {
 
     /// Case-insensitive exact name lookup.
     pub fn find_scenario(&self, name: &str) -> Option<&ScenarioInfo> {
-        let wanted = name.to_lowercase();
-        self.scenarios
+        let wanted = fold(name);
+        self.scenarios.iter().find(|s| fold(&s.name) == wanted)
+    }
+
+    /// Scenarios filtered for `list_local_scenarios`: `query` must be part of
+    /// the name, `tag` part of the game, difficulty or authors tag (both
+    /// case-insensitive). Returns how many matched in total and the first
+    /// `limit` of them.
+    pub fn filter_scenarios(
+        &self,
+        query: Option<&str>,
+        tag: Option<&str>,
+        limit: usize,
+    ) -> (usize, Vec<&ScenarioInfo>) {
+        let query = query.map(fold);
+        let tag = tag.map(fold);
+        let matching: Vec<&ScenarioInfo> = self
+            .scenarios
             .iter()
-            .find(|s| s.name.to_lowercase() == wanted)
+            .filter(|s| query.as_ref().is_none_or(|q| fold(&s.name).contains(q)))
+            .filter(|s| {
+                tag.as_ref().is_none_or(|t| {
+                    [&s.game_tag, &s.difficulty_tag, &s.authors_tag]
+                        .iter()
+                        .any(|v| fold(v).contains(t))
+                })
+            })
+            .collect();
+        let total = matching.len();
+        (total, matching.into_iter().take(limit).collect())
     }
 
     /// True if any scenario (local or workshop) already uses this name.
@@ -207,7 +254,7 @@ impl Library {
             Match::Exact(name) => self
                 .playlists
                 .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(&name))
+                .find(|p| fold(&p.name) == fold(&name))
                 .ok_or(Error::NotFound(name)),
             Match::Candidates(candidates) => Err(Error::Ambiguous {
                 query: query.to_string(),
@@ -228,16 +275,25 @@ pub enum Match {
     NoMatch,
 }
 
+/// Lower-cases a name so comparisons ignore case. Every name comparison
+/// in this file goes through here.
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+}
+
 /// Case-insensitive exact match first, then a unique substring match,
-/// otherwise up to 10 candidates.
+/// otherwise up to 10 candidates. An empty query matches nothing.
 pub fn fuzzy_match(query: &str, names: &[String]) -> Match {
-    let q = query.trim().to_lowercase();
-    if let Some(exact) = names.iter().find(|n| n.to_lowercase() == q) {
+    let q = fold(query.trim());
+    if q.is_empty() {
+        return Match::NoMatch;
+    }
+    if let Some(exact) = names.iter().find(|n| fold(n) == q) {
         return Match::Exact(exact.clone());
     }
     let mut partial: Vec<String> = names
         .iter()
-        .filter(|n| n.to_lowercase().contains(&q))
+        .filter(|n| fold(n).contains(&q))
         .cloned()
         .collect();
     match partial.len() {
@@ -268,11 +324,25 @@ pub fn list_profiles(cfg: &Config, kind: ProfileKind) -> Result<Vec<ProfileInfo>
     let mut skipped = Vec::new();
     let mut profiles = Vec::new();
     for path in sorted_files(&dir, kind.extensions(), &mut skipped) {
-        let bytes = std::fs::read(&path).map_err(|e| Error::io(&path, e))?;
+        // One unreadable profile must not hide the others.
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("skipped {}: could not read the file: {e}", path.display());
+                continue;
+            }
+        };
         let doc = ini_like::parse(&bytes);
         let top = doc.top();
         let mut fields = BTreeMap::new();
-        for key in top.keys().into_iter().filter(|k| k != "Name").take(6) {
+        let mut seen = HashSet::new();
+        let keys = top
+            .keys()
+            .into_iter()
+            .filter(|k| k != "Name")
+            .filter(|k| seen.insert(k.clone()))
+            .take(6);
+        for key in keys {
             if let Some(value) = top.get(&key) {
                 fields.insert(key, value);
             }
@@ -339,12 +409,16 @@ pub fn scenario_detail(lib: &Library, name: &str, include_sections: &[String]) -
     Ok(Value::Object(out))
 }
 
+/// How many skipped entries `get_status` lists in full.
+const STATUS_SKIPPED_LIMIT: usize = 20;
+
 /// Install facts and counts for `get_status`.
 pub fn status(cfg: &Config, lib: &Library) -> Value {
     let (stats, stats_skipped) = stats_csv::load_dir(&cfg.stats_dir());
     // Stats are oldest first, so search from the end for the newest version.
     let game_version = stats.iter().rev().find_map(|s| s.game_version());
     let count = |source: Source| lib.scenarios.iter().filter(|s| s.source == source).count();
+    let all_skipped: Vec<&SkippedFile> = lib.skipped.iter().chain(stats_skipped.iter()).collect();
     json!({
         "install_path": cfg.install_root.display().to_string(),
         "workshop_path": cfg.workshop_root.as_ref().map(|p| p.display().to_string()),
@@ -354,7 +428,8 @@ pub fn status(cfg: &Config, lib: &Library) -> Value {
         "duplicate_scenario_names": lib.duplicates.len(),
         "playlists": lib.playlists.len(),
         "stats_files": stats.len(),
-        "skipped_files": lib.skipped.len() + stats_skipped.len(),
+        "skipped_files": all_skipped.len(),
+        "skipped": all_skipped.iter().take(STATUS_SKIPPED_LIMIT).collect::<Vec<_>>(),
         "game_version": game_version,
         "notes": cfg.notes,
     })
@@ -461,7 +536,7 @@ fn read_entries(dir: &Path, skipped: &mut Vec<SkippedFile>) -> Vec<PathBuf> {
         Ok(r) => r,
         Err(e) => {
             skipped.push(SkippedFile {
-                file: dir.display().to_string(),
+                file: file_name_of(dir),
                 reason: format!("could not read the folder: {e}"),
             });
             return Vec::new();
@@ -472,7 +547,7 @@ fn read_entries(dir: &Path, skipped: &mut Vec<SkippedFile>) -> Vec<PathBuf> {
         match entry {
             Ok(e) => paths.push(e.path()),
             Err(e) => skipped.push(SkippedFile {
-                file: dir.display().to_string(),
+                file: file_name_of(dir),
                 reason: format!("could not read a folder entry: {e}"),
             }),
         }

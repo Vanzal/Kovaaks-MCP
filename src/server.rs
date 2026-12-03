@@ -132,28 +132,12 @@ impl KovaaksServer {
         Parameters(args): Parameters<ListScenariosArgs>,
     ) -> CallToolResult {
         to_tool_result(self.load().map(|(_, lib)| {
-            let query = args.query.as_deref().map(str::to_lowercase);
-            let tag = args.tag.as_deref().map(str::to_lowercase);
             let limit = args.limit.unwrap_or(50);
-            let matching: Vec<_> = lib
-                .scenarios
-                .iter()
-                .filter(|s| {
-                    query
-                        .as_ref()
-                        .is_none_or(|q| s.name.to_lowercase().contains(q))
-                })
-                .filter(|s| {
-                    tag.as_ref().is_none_or(|t| {
-                        [&s.game_tag, &s.difficulty_tag, &s.authors_tag]
-                            .iter()
-                            .any(|v| v.to_lowercase().contains(t))
-                    })
-                })
-                .collect();
+            let (total, shown) =
+                lib.filter_scenarios(args.query.as_deref(), args.tag.as_deref(), limit);
             serde_json::json!({
-                "total_matching": matching.len(),
-                "scenarios": matching.into_iter().take(limit).collect::<Vec<_>>(),
+                "total_matching": total,
+                "scenarios": shown,
             })
         }))
     }
@@ -178,16 +162,7 @@ impl KovaaksServer {
         to_tool_result(self.load().map(|(_, lib)| {
             lib.playlists
                 .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "name": p.name,
-                        "file_name": p.file_name,
-                        "scenario_count": p.scenarios.len(),
-                        "present_count": p.present.len(),
-                        "missing_count": p.missing.len(),
-                        "description": p.description,
-                    })
-                })
+                .map(|p| p.summary())
                 .collect::<Vec<_>>()
         }))
     }
