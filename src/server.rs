@@ -2,8 +2,8 @@
 
 use rmcp::{
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock},
-    tool, tool_handler, tool_router, ServerHandler,
+    model::{CallToolResult, ContentBlock, PromptMessage, Role},
+    prompt, prompt_handler, prompt_router, tool, tool_handler, tool_router, ServerHandler,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,22 @@ pub struct SessionsArgs {
 pub struct WeaknessesArgs {
     /// Only scenarios with at least this many scored runs (default 5).
     pub min_runs: Option<usize>,
+}
+
+/// Arguments for `suggest_training_playlist`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SuggestArgs {
+    /// Only this category: Clicking, Tracking, Switching or Other.
+    pub focus: Option<String>,
+    /// How many minutes the session should take (default 20).
+    pub minutes: Option<u32>,
+}
+
+/// Arguments for the `make_easier_variant` prompt.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MakeEasierArgs {
+    /// Name of the scenario to make easier.
+    pub scenario: String,
 }
 
 /// Turns any serializable value into a successful tool result containing
@@ -354,10 +370,71 @@ impl KovaaksServer {
                 .map(|runs| analytics::settings_history(&runs)),
         )
     }
+
+    #[tool(
+        description = "Suggests scenarios for a practice session: declining ones first, then stagnating ones, then those you have not played for longest, only ones that exist locally. focus: Clicking, Tracking, Switching or Other (optional); minutes default 20."
+    )]
+    pub fn suggest_training_playlist(
+        &self,
+        Parameters(args): Parameters<SuggestArgs>,
+    ) -> CallToolResult {
+        let minutes = args.minutes.unwrap_or(20);
+        if minutes == 0 {
+            return error_result(&Error::Validation("minutes must be at least 1".to_string()));
+        }
+        let focus = match args.focus.as_deref().map(analytics::Category::parse) {
+            Some(Err(e)) => return error_result(&e),
+            Some(Ok(category)) => Some(category),
+            None => None,
+        };
+        to_tool_result(
+            self.load_stats().map(|(runs, lib)| {
+                analytics::suggest_training_playlist(&runs, &lib, focus, minutes)
+            }),
+        )
+    }
 }
 
-// `tool_handler` fills in `call_tool`/`list_tools` from the router above.
+#[prompt_router]
+impl KovaaksServer {
+    #[prompt(
+        name = "weekly_review",
+        description = "Review the last week of training and suggest what to practise next."
+    )]
+    fn weekly_review(&self) -> Vec<PromptMessage> {
+        let text = "Please review my KovaaK's training from the last 7 days. \
+            Call summarize_sessions with since set to the date 7 days ago, \
+            then find_weaknesses, and get_progress for the scenarios I played most. \
+            Tell me what improved, what declined or stalled, and any settings changes \
+            (get_settings_history) that might explain it. \
+            Finish with a short plan, using suggest_training_playlist for the next session.";
+        vec![PromptMessage::new_text(Role::User, text)]
+    }
+
+    #[prompt(
+        name = "make_easier_variant",
+        description = "Create an easier copy of a scenario to practise on."
+    )]
+    fn make_easier_variant(
+        &self,
+        Parameters(args): Parameters<MakeEasierArgs>,
+    ) -> Vec<PromptMessage> {
+        let text = format!(
+            "I want an easier version of the scenario \"{name}\". \
+            Call get_scenario for it and get_scenario_history to see how I score. \
+            Propose gentler settings (for example bigger or slower targets, or a longer time limit) \
+            and explain them. After I agree, call create_scenario_variant with a new name \
+            and those changes; do not overwrite the original.",
+            name = args.scenario
+        );
+        vec![PromptMessage::new_text(Role::User, text)]
+    }
+}
+
+// `tool_handler` and `prompt_handler` fill in the tool and prompt methods
+// (and advertise both capabilities) from the routers above.
 #[tool_handler]
+#[prompt_handler]
 impl ServerHandler for KovaaksServer {}
 
 #[cfg(test)]
