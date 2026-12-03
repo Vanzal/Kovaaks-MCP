@@ -8,6 +8,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::analytics::{self, Run, SortBy, Window};
 use crate::config::{Config, ProfileKind};
 use crate::error::{Error, Result as LibResult};
 use crate::library::{self, Library};
@@ -45,6 +46,23 @@ impl KovaaksServer {
         let lib = Library::scan(&cfg)?;
         Ok((cfg, lib))
     }
+
+    /// Reads the play history. The library is only needed for tags and
+    /// categories, so if the scenarios folder cannot be read it is treated
+    /// as empty instead of failing the stats tool.
+    fn load_stats(&self) -> LibResult<(Vec<Run>, Library)> {
+        let cfg = self.config()?;
+        let runs = analytics::load_runs(&cfg)?;
+        let lib = Library::scan(&cfg).unwrap_or_else(|e| {
+            tracing::warn!("scenario library unavailable for analytics: {e}");
+            Library::empty()
+        });
+        Ok((runs, lib))
+    }
+
+    fn load_runs(&self) -> LibResult<Vec<Run>> {
+        analytics::load_runs(&self.config()?)
+    }
 }
 
 /// Arguments for `list_local_scenarios`.
@@ -79,6 +97,56 @@ pub struct GetPlaylistArgs {
 pub struct ListProfilesArgs {
     /// bot, character, weapon, dodge, aim or ability.
     pub kind: ProfileKind,
+}
+
+/// Arguments for `list_played_scenarios`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListPlayedArgs {
+    /// "last_played" (default), "plays" or "name".
+    pub sort_by: Option<SortBy>,
+    /// Maximum number of scenarios to return (default 50).
+    pub limit: Option<usize>,
+}
+
+/// Arguments for `get_scenario_history`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScenarioHistoryArgs {
+    /// Scenario name (exact, or a unique part of it).
+    pub scenario: String,
+    /// Newest runs to return (default 100).
+    pub limit: Option<usize>,
+}
+
+/// Arguments for `get_personal_bests`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PersonalBestsArgs {
+    /// One scenario; leave out for every played scenario.
+    pub scenario: Option<String>,
+}
+
+/// Arguments for `get_progress`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProgressArgs {
+    /// Scenario name (exact, or a unique part of it).
+    pub scenario: String,
+    /// "7d" (default), "30d" or "all", counted back from the scenario's newest run.
+    pub window: Option<Window>,
+}
+
+/// Arguments for `summarize_sessions`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionsArgs {
+    /// First day to include, as YYYY-MM-DD.
+    pub since: Option<String>,
+    /// Last day to include, as YYYY-MM-DD.
+    pub until: Option<String>,
+}
+
+/// Arguments for `find_weaknesses`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WeaknessesArgs {
+    /// Only scenarios with at least this many scored runs (default 5).
+    pub min_runs: Option<usize>,
 }
 
 /// Turns any serializable value into a successful tool result containing
@@ -184,6 +252,106 @@ impl KovaaksServer {
         to_tool_result(
             self.config()
                 .and_then(|cfg| library::list_profiles(&cfg, args.kind)),
+        )
+    }
+
+    #[tool(
+        description = "Lists scenarios you have played: name, play count, PB score, last played and GameTag (if the scenario file exists). sort_by: last_played (default), plays or name; limit default 50."
+    )]
+    pub fn list_played_scenarios(
+        &self,
+        Parameters(args): Parameters<ListPlayedArgs>,
+    ) -> CallToolResult {
+        to_tool_result(self.load_stats().map(|(runs, lib)| {
+            analytics::played_scenarios(
+                &runs,
+                &lib,
+                args.sort_by.unwrap_or(SortBy::LastPlayed),
+                args.limit.unwrap_or(50),
+            )
+        }))
+    }
+
+    #[tool(
+        description = "Chronological runs of one scenario: date, score, accuracy, kills, avg TTK, sens, FOV. The name may be a unique part of it; if several scenarios fit, returns {\"ambiguous\": true, \"candidates\": [...]}. limit default 100 (newest runs)."
+    )]
+    pub fn get_scenario_history(
+        &self,
+        Parameters(args): Parameters<ScenarioHistoryArgs>,
+    ) -> CallToolResult {
+        let result = self
+            .load_runs()
+            .and_then(|runs| analytics::history(&runs, &args.scenario, args.limit.unwrap_or(100)));
+        match result {
+            Err(Error::Ambiguous { candidates, .. }) => {
+                json_result(&serde_json::json!({ "ambiguous": true, "candidates": candidates }))
+            }
+            other => to_tool_result(other),
+        }
+    }
+
+    #[tool(
+        description = "Personal best per played scenario (or just one scenario), with its date and the settings used."
+    )]
+    pub fn get_personal_bests(
+        &self,
+        Parameters(args): Parameters<PersonalBestsArgs>,
+    ) -> CallToolResult {
+        to_tool_result(
+            self.load_runs()
+                .and_then(|runs| analytics::personal_bests(&runs, args.scenario.as_deref())),
+        )
+    }
+
+    #[tool(
+        description = "How one scenario is going: first vs recent average, best, trend slope per run, consistency (standard deviation) and run count. window: 7d (default), 30d or all, counted back from the scenario's newest run."
+    )]
+    pub fn get_progress(&self, Parameters(args): Parameters<ProgressArgs>) -> CallToolResult {
+        to_tool_result(self.load_runs().and_then(|runs| {
+            analytics::progress(&runs, &args.scenario, args.window.unwrap_or(Window::D7))
+        }))
+    }
+
+    #[tool(
+        description = "Groups runs into sessions (more than 30 minutes apart starts a new one): duration, scenarios played, runs and PBs hit. Optional since/until dates as YYYY-MM-DD."
+    )]
+    pub fn summarize_sessions(&self, Parameters(args): Parameters<SessionsArgs>) -> CallToolResult {
+        let dates = || -> LibResult<_> {
+            let since = args
+                .since
+                .as_deref()
+                .map(analytics::parse_date)
+                .transpose()?;
+            let until = args
+                .until
+                .as_deref()
+                .map(analytics::parse_date)
+                .transpose()?;
+            Ok((since, until))
+        };
+        to_tool_result(dates().and_then(|(since, until)| {
+            self.load_runs()
+                .map(|runs| analytics::sessions(&runs, since, until))
+        }))
+    }
+
+    #[tool(
+        description = "Finds scenarios that are declining or stagnating: compares recent average with the PB, grouped by category (clicking, tracking, switching, other) with the matched keyword. min_runs default 5."
+    )]
+    pub fn find_weaknesses(&self, Parameters(args): Parameters<WeaknessesArgs>) -> CallToolResult {
+        to_tool_result(
+            self.load_stats()
+                .map(|(runs, lib)| analytics::weaknesses(&runs, &lib, args.min_runs.unwrap_or(5))),
+        )
+    }
+
+    #[tool(
+        description = "Lists every change of sens, sens scale, DPI, FOV or crosshair between runs, with dates."
+    )]
+    pub fn get_settings_history(&self) -> CallToolResult {
+        to_tool_result(
+            self.load_runs()
+                .map(|runs| analytics::settings_history(&runs)),
         )
     }
 }
